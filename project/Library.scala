@@ -4,16 +4,15 @@ import sbt.Keys._
 object Library {
   object Version {
     val pekko         = "1.7.1"
-    val pekkoHttp     = "1.4.1"
+    val pekkoHttp     = "1.4.2"
     val argonaut      = "6.3.13"
     val avro4s        = "4.1.2"
     val circe         = "0.14.17"
-    val fory          = "1.7.6"
-    val jackson2      = "2.22.3"
-    val jackson2Patch = "2.22.3.1"
-    val jackson3      = "3.2.3"
+    val fory          = "1.7.8"
+    val jackson2      = "2.23.0"
+    val jackson3      = "3.3.0"
     val json4s        = "4.1.1"
-    val jsoniterScala = "2.41.2"
+    val jsoniterScala = "2.43.0"
     val ninny         = "0.9.4"
     val play          = "3.0.6"
     val scalaTest     = "3.2.20"
@@ -29,7 +28,7 @@ object Library {
   val circeGeneric         = "io.circe"                              %% "circe-generic"         % Version.circe
   val circeParser          = "io.circe"                              %% "circe-parser"          % Version.circe
   val foryJsonScala        = "org.apache.fory"                       %% "fory-json-scala"       % Version.fory
-  val jacksonModuleScala2  = "com.fasterxml.jackson.module"          %% "jackson-module-scala"  % Version.jackson2Patch
+  val jacksonModuleScala2  = "com.fasterxml.jackson.module"          %% "jackson-module-scala"  % Version.jackson2
   val jacksonModuleParamNames2 = "com.fasterxml.jackson.module"       % "jackson-module-parameter-names" % Version.jackson2
   val jacksonModuleScala3  = "tools.jackson.module"                  %% "jackson-module-scala"  % Version.jackson3
   val json4sCore           = "io.github.json4s"                      %% "json4s-core"           % Version.json4s
