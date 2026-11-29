@@ -35,6 +35,7 @@ import org.apache.pekko.http.scaladsl.common.EntityStreamingSupport
 import org.apache.pekko.http.scaladsl.marshalling._
 import org.apache.pekko.http.scaladsl.model.{
   ContentTypeRange,
+  HttpCharsets,
   HttpEntity,
   MediaType,
   MessageEntity
@@ -45,6 +46,7 @@ import org.apache.pekko.http.scaladsl.util.FastFuture
 import org.apache.pekko.stream.scaladsl.{ Flow, Source }
 import org.apache.pekko.util.ByteString
 
+import java.io.InputStreamReader
 import scala.collection.immutable.Seq
 import scala.concurrent.Future
 import scala.util.Try
@@ -131,14 +133,6 @@ trait JacksonSupport {
   private val defaultMediaTypes: Seq[MediaType.WithFixedCharset] = List(`application/json`)
   def mediaTypes: Seq[MediaType.WithFixedCharset]                = defaultMediaTypes
 
-  private val jsonStringUnmarshaller =
-    Unmarshaller.byteStringUnmarshaller
-      .forContentTypes(unmarshallerContentTypes: _*)
-      .mapWithCharset {
-        case (ByteString.empty, _) => throw Unmarshaller.NoContentException
-        case (data, charset)       => data.decodeString(charset.nioCharset)
-      }
-
   private def sourceByteStringMarshaller(
       mediaType: MediaType.WithFixedCharset
   ): Marshaller[SourceOf[ByteString], MessageEntity] =
@@ -173,7 +167,18 @@ trait JacksonSupport {
   implicit def unmarshaller[A: JavaTypeable](implicit
       objectMapper: ObjectMapper with ClassTagExtensions = defaultObjectMapper
   ): FromEntityUnmarshaller[A] =
-    jsonStringUnmarshaller.map(data => objectMapper.readValue[A](data))
+    Unmarshaller.byteStringUnmarshaller
+      .forContentTypes(unmarshallerContentTypes: _*)
+      .mapWithCharset {
+        case (ByteString.empty, _) => throw Unmarshaller.NoContentException
+        // Jackson parses the bytes itself, so there is no need to decode them into a String first
+        case (data, charset) =>
+          if (charset != HttpCharsets.`UTF-8`)
+            objectMapper.readValue[A](new InputStreamReader(data.asInputStream, charset.nioCharset))
+          // a compact ByteString is backed by exactly one whole array, which is only read
+          else if (data.isCompact) objectMapper.readValue[A](data.toArrayUnsafe())
+          else objectMapper.readValue[A](data.asInputStream)
+      }
 
   /**
     * `A` => HTTP entity

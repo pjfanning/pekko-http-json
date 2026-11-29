@@ -18,11 +18,18 @@ package com.github.pjfanning.pekkohttpziojson
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.marshalling.Marshal
-import org.apache.pekko.http.scaladsl.model.{ HttpEntity, RequestEntity, ResponseEntity }
+import org.apache.pekko.http.scaladsl.model.{
+  HttpCharsets,
+  HttpEntity,
+  MediaType,
+  RequestEntity,
+  ResponseEntity
+}
 import org.apache.pekko.http.scaladsl.model.ContentTypes.{ `application/json`, `text/plain(UTF-8)` }
 import org.apache.pekko.http.scaladsl.unmarshalling.{ Unmarshal, Unmarshaller }
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller.UnsupportedContentTypeException
 import org.apache.pekko.stream.scaladsl.{ Sink, Source }
+import org.apache.pekko.util.ByteString
 import org.scalatest.{ BeforeAndAfterAll, EitherValues }
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.matchers.should.Matchers
@@ -143,6 +150,50 @@ final class ZioJsonSupportSpec
         .futureValue
         .left
         .value shouldBe errorMessage
+    }
+
+    "unmarshal a fragmented ByteString with multi-byte characters" in {
+      val foo   = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val bytes = ByteString(foo.toJson)
+      // split inside the multi-byte characters
+      val fragmented = bytes
+        .grouped(3)
+        .map(group => ByteString.fromArrayUnsafe(group.toArray))
+        .foldLeft(ByteString.empty)(_ ++ _)
+      fragmented.isCompact shouldBe false
+      Unmarshal(fragmented).to[Foo].map(_ shouldBe foo)
+    }
+
+    "unmarshal a ByteString that is a slice of a larger array" in {
+      val foo    = Foo("bar-\u00e9")
+      val sliced = (ByteString("xx") ++ ByteString(foo.toJson) ++ ByteString("yy")).compact
+        .drop(2)
+        .dropRight(2)
+      Unmarshal(sliced).to[Foo].map(_ shouldBe foo)
+    }
+
+    "unmarshal multi-byte characters with safeUnmarshaller" in {
+      val foo    = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val entity = HttpEntity(`application/json`, foo.toJson)
+      Unmarshal(entity).to[Either[String, Foo]].map(_ shouldBe Right(foo))
+    }
+
+    "treat trailing content the same way as decoding a String" in {
+      val json = """{ "bar": "bar" } x"""
+      Unmarshal(ByteString(json)).to[Foo].map(Right(_) shouldBe json.fromJson[Foo])
+    }
+
+    "honour a non UTF-8 charset with safeUnmarshaller" in {
+      val utf16Json = MediaType.customWithFixedCharset("application", "json", HttpCharsets.`UTF-16`)
+      object Utf16Support extends ZioJsonSupport {
+        override def mediaTypes: scala.collection.immutable.Seq[MediaType.WithFixedCharset] =
+          List(utf16Json)
+      }
+      val foo    = Foo("bar-\u00e9\u4e2d")
+      val entity = HttpEntity(utf16Json, ByteString(foo.toJson.getBytes("UTF-16")))
+      Unmarshal(entity)
+        .to[Either[String, Foo]](Utf16Support.safeUnmarshaller[Foo], implicitly, implicitly)
+        .map(_ shouldBe Right(foo))
     }
 
     "allow unmarshalling with passed in Content-Types" in {

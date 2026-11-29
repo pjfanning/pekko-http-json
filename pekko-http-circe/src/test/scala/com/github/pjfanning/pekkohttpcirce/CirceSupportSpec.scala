@@ -22,6 +22,7 @@ import org.apache.pekko.http.scaladsl.model.ContentTypes.{ `application/json`, `
 import org.apache.pekko.http.scaladsl.model._
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller.UnsupportedContentTypeException
 import org.apache.pekko.http.scaladsl.unmarshalling.{ Unmarshal, Unmarshaller }
+import org.apache.pekko.util.ByteString
 import com.github.pjfanning.pekkohttpcircebase.ErrorAccumulatingSupport
 import cats.data.{ NonEmptyList, ValidatedNel }
 import cats.implicits.toShow
@@ -55,6 +56,17 @@ final class CirceSupportSpec
   import CirceSupportSpec._
 
   private implicit val system: ActorSystem = ActorSystem()
+
+  // a ByteString made of several arrays, split inside multi-byte characters
+  private def fragment(bytes: ByteString): ByteString =
+    bytes
+      .grouped(3)
+      .map(group => ByteString.fromArrayUnsafe(group.toArray))
+      .foldLeft(ByteString.empty)(_ ++ _)
+
+  // a ByteString that is a slice of a larger array
+  private def slice(bytes: ByteString): ByteString =
+    (ByteString("xx") ++ bytes ++ ByteString("yy")).compact.drop(2).dropRight(2)
 
   private val `application/json-home` =
     MediaType.applicationWithFixedCharset("json-home", HttpCharsets.`UTF-8`, "json-home")
@@ -121,6 +133,42 @@ final class CirceSupportSpec
     import io.circe.generic.auto._
 
     behave like commonCirceSupport(FailFastCirceSupport)
+
+    "unmarshal multi-byte characters with safeUnmarshaller" in {
+      val foo  = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val json = ByteString(s"""{"bar":"${foo.bar}"}""")
+      for {
+        foo1 <- Unmarshal(HttpEntity(`application/json`, json)).to[Either[io.circe.Error, Foo]]
+        foo2 <- Unmarshal(HttpEntity(`application/json`, fragment(json)))
+          .to[Either[io.circe.Error, Foo]]
+        foo3 <- Unmarshal(HttpEntity(`application/json`, slice(json)))
+          .to[Either[io.circe.Error, Foo]]
+      } yield {
+        foo1 shouldBe Right(foo)
+        foo2 shouldBe Right(foo)
+        foo3 shouldBe Right(foo)
+      }
+    }
+
+    "honour a non UTF-8 charset with safeUnmarshaller" in {
+      val utf16Json = MediaType.customWithFixedCharset("application", "json", HttpCharsets.`UTF-16`)
+      object Utf16Support extends FailFastCirceSupport {
+        override def unmarshallerContentTypes: List[ContentTypeRange] = List(utf16Json)
+      }
+      val foo    = Foo("bar-\u00e9\u4e2d")
+      val entity =
+        HttpEntity(utf16Json, ByteString(s"""{"bar":"${foo.bar}"}""".getBytes("UTF-16")))
+      Unmarshal(entity)
+        .to[Either[io.circe.Error, Foo]](Utf16Support.safeUnmarshaller[Foo], implicitly, implicitly)
+        .map(_ shouldBe Right(foo))
+    }
+
+    "return a ParsingFailure for invalid json with safeUnmarshaller" in {
+      val entity = HttpEntity(`application/json`, fragment(ByteString("""{"bar":"bar" """)))
+      Unmarshal(entity)
+        .to[Either[io.circe.Error, Foo]]
+        .map(_.left.value shouldBe a[ParsingFailure])
+    }
 
     "fail with a ParsingFailure when unmarshalling empty entities with safeUnmarshaller" in {
       val entity = HttpEntity.empty(`application/json`)

@@ -22,6 +22,7 @@ import org.apache.pekko.http.scaladsl.common.EntityStreamingSupport
 import org.apache.pekko.http.scaladsl.marshalling.{ Marshaller, Marshalling, ToEntityMarshaller }
 import org.apache.pekko.http.scaladsl.model.{
   ContentTypeRange,
+  HttpCharsets,
   HttpEntity,
   MediaType,
   MessageEntity
@@ -39,14 +40,6 @@ import scala.util.control.NonFatal
 // This companion object only exists for binary compatibility as adding methods with default implementations
 // (including val's as they create synthetic methods) is not compatible.
 private object UpickleCustomizationSupport {
-
-  private def jsonStringUnmarshaller(support: UpickleCustomizationSupport) =
-    Unmarshaller.byteStringUnmarshaller
-      .forContentTypes(support.unmarshallerContentTypes: _*)
-      .mapWithCharset {
-        case (ByteString.empty, _) => throw Unmarshaller.NoContentException
-        case (data, charset)       => data.decodeString(charset.nioCharset)
-      }
 
   private def jsonSourceStringMarshaller(support: UpickleCustomizationSupport) =
     Marshaller.oneOf(support.mediaTypes: _*)(support.sourceByteStringMarshaller)
@@ -105,7 +98,14 @@ trait UpickleCustomizationSupport {
     *   unmarshaller for any `A` value
     */
   implicit def fromByteStringUnmarshaller[A: api.Reader]: Unmarshaller[ByteString, A] =
-    Unmarshaller(ec => bs => Future(api.read(bs.toArrayUnsafe()))(ec))
+    Unmarshaller { ec => bs =>
+      Future {
+        // a compact ByteString is backed by exactly one whole array, which is only read; anything
+        // else is read as a stream because toArrayUnsafe would copy it
+        if (bs.isCompact) api.read[A](bs.toArrayUnsafe())
+        else api.read[A](bs.asInputStream)
+      }(ec)
+    }
 
   /**
     * HTTP entity => `A`
@@ -116,7 +116,16 @@ trait UpickleCustomizationSupport {
     *   unmarshaller for `A`
     */
   implicit def unmarshaller[A: api.Reader]: FromEntityUnmarshaller[A] =
-    jsonStringUnmarshaller(this).map(api.read(_))
+    Unmarshaller.byteStringUnmarshaller
+      .forContentTypes(unmarshallerContentTypes: _*)
+      .mapWithCharset {
+        case (ByteString.empty, _) => throw Unmarshaller.NoContentException
+        // upickle parses UTF-8 bytes itself, so there is no need to decode them into a String first
+        case (data, charset) =>
+          if (charset != HttpCharsets.`UTF-8`) api.read[A](data.decodeString(charset.nioCharset))
+          else if (data.isCompact) api.read[A](data.toArrayUnsafe())
+          else api.read[A](data.asInputStream)
+      }
 
   /**
     * `A` => HTTP entity

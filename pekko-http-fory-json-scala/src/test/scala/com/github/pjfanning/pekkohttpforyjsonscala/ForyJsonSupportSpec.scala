@@ -21,6 +21,7 @@ import org.apache.pekko.http.scaladsl.model.ContentTypes.{ `application/json`, `
 import org.apache.pekko.http.scaladsl.unmarshalling.{ Unmarshal, Unmarshaller }
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller.UnsupportedContentTypeException
 import org.apache.pekko.stream.scaladsl.{ Sink, Source }
+import org.apache.pekko.util.ByteString
 import org.apache.fory.json.{ ForyJson, PropertyNamingStrategy }
 import org.apache.fory.json.scala.{ ForyJsonScala, ScalaTypeRef }
 import org.apache.fory.reflect.TypeRef
@@ -49,6 +50,20 @@ final class ForyJsonSupportSpec extends AsyncWordSpec with Matchers with BeforeA
         .to[RequestEntity]
         .flatMap(Unmarshal(_).to[Foo])
         .map(_ shouldBe foo)
+    }
+
+    "unmarshal entities whose bytes are not backed by exactly one array" in {
+      val json       = ByteString("""{"bar":"bar"}""")
+      val (a, b)     = json.splitAt(5)
+      val fragmented = a ++ b
+      val sliced     = (ByteString("xx") ++ json ++ ByteString("yy")).compact.drop(2).dropRight(2)
+      for {
+        foo1 <- Unmarshal(HttpEntity(`application/json`, fragmented)).to[Foo]
+        foo2 <- Unmarshal(HttpEntity(`application/json`, sliced)).to[Foo]
+      } yield {
+        foo1 shouldBe Foo("bar")
+        foo2 shouldBe Foo("bar")
+      }
     }
 
     "marshal to compact json" in

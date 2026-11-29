@@ -28,11 +28,12 @@ import org.apache.pekko.http.scaladsl.model.ContentTypes.{ `application/json`, `
 import org.apache.pekko.http.scaladsl.unmarshalling.{ Unmarshal, Unmarshaller }
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller.UnsupportedContentTypeException
 import org.apache.pekko.stream.scaladsl.{ Sink, Source }
+import org.apache.pekko.util.ByteString
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 
-import scala.concurrent.Await
+import scala.concurrent.{ Await, Future, Promise }
 import scala.concurrent.duration.DurationInt
 
 object JacksonSupportSpec {
@@ -47,6 +48,30 @@ final class JacksonSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
   import JacksonSupportSpec._
 
   private implicit val system: ActorSystem = ActorSystem()
+
+  // scala.jdk.FutureConverters is not available for Scala 2.12
+  private def toScala[A](stage: java.util.concurrent.CompletionStage[A]): Future[A] = {
+    val promise = Promise[A]()
+    stage.whenComplete { (value: A, error: Throwable) =>
+      if (error == null) promise.success(value) else promise.failure(error)
+      ()
+    }
+    promise.future
+  }
+
+  private def toJsonBytes(foo: Foo): ByteString =
+    ByteString.fromArrayUnsafe(defaultObjectMapper.writeValueAsBytes(foo))
+
+  // a ByteString made of several arrays, split inside multi-byte characters
+  private def fragment(bytes: ByteString): ByteString =
+    bytes
+      .grouped(3)
+      .map(group => ByteString.fromArrayUnsafe(group.toArray))
+      .foldLeft(ByteString.empty)(_ ++ _)
+
+  // a ByteString that is a slice of a larger array
+  private def slice(bytes: ByteString): ByteString =
+    (ByteString("xx") ++ bytes ++ ByteString("yy")).compact.drop(2).dropRight(2)
 
   "JacksonSupport" should {
     "should enable marshalling and unmarshalling of case classes" in {
@@ -73,6 +98,87 @@ final class JacksonSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
         .to[RequestEntity]
         .flatMap(Unmarshal(_).to[Seq[Foo]])
         .map(_ shouldBe foo)
+    }
+
+    "unmarshal entities whose bytes are not backed by exactly one array" in {
+      val foo        = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val fragmented = fragment(toJsonBytes(foo))
+      val sliced     = slice(toJsonBytes(foo))
+      fragmented.isCompact shouldBe false
+      sliced.isCompact shouldBe false
+      for {
+        foo1 <- Unmarshal(HttpEntity(`application/json`, fragmented)).to[Foo]
+        foo2 <- Unmarshal(HttpEntity(`application/json`, sliced)).to[Foo]
+      } yield {
+        foo1 shouldBe foo
+        foo2 shouldBe foo
+      }
+    }
+
+    "unmarshal entities with a charset other than UTF-8" in {
+      val utf16Json = MediaType.customWithFixedCharset("application", "json", HttpCharsets.`UTF-16`)
+      object Utf16Support extends JacksonSupport {
+        override def mediaTypes: scala.collection.immutable.Seq[MediaType.WithFixedCharset] =
+          List(utf16Json)
+      }
+      val foo    = Foo("bar-\u00e9\u4e2d")
+      val json   = defaultObjectMapper.writeValueAsString(foo)
+      val entity = HttpEntity(utf16Json, ByteString(json.getBytes("UTF-16")))
+      Unmarshal(entity)
+        .to[Foo](Utf16Support.unmarshaller[Foo], implicitly, implicitly)
+        .map(_ shouldBe foo)
+    }
+
+    "unmarshal entities with the Java API" in {
+      val foo          = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val unmarshaller = Jackson.unmarshaller(defaultObjectMapper, classOf[Foo])
+      val ec           = system.dispatcher
+      for {
+        foo1 <- toScala(
+          unmarshaller.unmarshal(HttpEntity(`application/json`, toJsonBytes(foo)), ec, system)
+        )
+        foo2 <- toScala(
+          unmarshaller.unmarshal(
+            HttpEntity(`application/json`, fragment(toJsonBytes(foo))),
+            ec,
+            system
+          )
+        )
+        foo3 <- toScala(
+          unmarshaller.unmarshal(
+            HttpEntity(`application/json`, slice(toJsonBytes(foo))),
+            ec,
+            system
+          )
+        )
+      } yield {
+        foo1 shouldBe foo
+        foo2 shouldBe foo
+        foo3 shouldBe foo
+      }
+    }
+
+    "unmarshal ByteStrings with the Java API" in {
+      val foo          = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val unmarshaller = Jackson.byteStringUnmarshaller(defaultObjectMapper, classOf[Foo])
+      val ec           = system.dispatcher
+      for {
+        foo1 <- toScala(unmarshaller.unmarshal(toJsonBytes(foo), ec, system))
+        foo2 <- toScala(unmarshaller.unmarshal(fragment(toJsonBytes(foo)), ec, system))
+        foo3 <- toScala(unmarshaller.unmarshal(slice(toJsonBytes(foo)), ec, system))
+      } yield {
+        foo1 shouldBe foo
+        foo2 shouldBe foo
+        foo3 shouldBe foo
+      }
+    }
+
+    "fail with JacksonUnmarshallingException for invalid json with the Java API" in {
+      val unmarshaller = Jackson.byteStringUnmarshaller(defaultObjectMapper, classOf[Foo])
+      toScala(
+        unmarshaller.unmarshal(fragment(ByteString("""{"bar":"bar" """)), system.dispatcher, system)
+      ).failed
+        .map(_ shouldBe a[Jackson.JacksonUnmarshallingException])
     }
 
     "provide proper error messages for requirement errors" in {
