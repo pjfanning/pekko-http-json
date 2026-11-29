@@ -57,8 +57,10 @@ trait JsoniterScalaSupport {
   private val defaultMediaTypes: Seq[MediaType.WithFixedCharset] = List(`application/json`)
   private val defaultContentTypes: Seq[ContentTypeRange]         =
     defaultMediaTypes.map(ContentTypeRange.apply)
-  private val byteArrayUnmarshaller: FromEntityUnmarshaller[Array[Byte]] =
-    Unmarshaller.byteArrayUnmarshaller.forContentTypes(unmarshallerContentTypes: _*)
+  // built on byteStringUnmarshaller because Unmarshaller.byteArrayUnmarshaller always copies the
+  // entity bytes into a new array
+  private val byteStringUnmarshaller: FromEntityUnmarshaller[ByteString] =
+    Unmarshaller.byteStringUnmarshaller.forContentTypes(unmarshallerContentTypes: _*)
 
   private def sourceByteStringMarshaller(
       mediaType: MediaType.WithFixedCharset
@@ -89,6 +91,14 @@ trait JsoniterScalaSupport {
       .map(a => ByteString.fromArrayUnsafe(writeToArray(a, config)))
       .via(support.framingRenderer)
 
+  /**
+    * Parses without allocating a copy of the bytes: they are streamed through the reusable buffer
+    * of the jsoniter-scala reader, which avoids both `toArray` and the compaction that
+    * `asByteBuffer` does for a fragmented `ByteString`.
+    */
+  private def read[A](bs: ByteString, config: ReaderConfig)(implicit codec: JsonValueCodec[A]): A =
+    readFromStream[A](bs.asInputStream, config)
+
   def unmarshallerContentTypes: Seq[ContentTypeRange] = defaultContentTypes
 
   def mediaTypes: Seq[MediaType.WithFixedCharset] = defaultMediaTypes
@@ -100,9 +110,9 @@ trait JsoniterScalaSupport {
       codec: JsonValueCodec[A],
       config: ReaderConfig = defaultReaderConfig
   ): FromEntityUnmarshaller[A] =
-    byteArrayUnmarshaller.map { bytes =>
-      if (bytes.length == 0) throw Unmarshaller.NoContentException
-      readFromArray[A](bytes, config)
+    byteStringUnmarshaller.map { bs =>
+      if (bs.isEmpty) throw Unmarshaller.NoContentException
+      read[A](bs, config)
     }
 
   /**
@@ -131,7 +141,7 @@ trait JsoniterScalaSupport {
       codec: JsonValueCodec[A],
       config: ReaderConfig = defaultReaderConfig
   ): Unmarshaller[ByteString, A] =
-    Unmarshaller(ec => bs => Future(readFromByteBuffer(bs.asByteBuffer, config))(ec))
+    Unmarshaller(ec => bs => Future(read[A](bs, config))(ec))
 
   /**
     * HTTP entity => `Source[A, _]`
