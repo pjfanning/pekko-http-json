@@ -48,7 +48,7 @@ inThisBuild(
 Global / excludeLintKeys += mimaPreviousArtifacts
 
 val withScala3 = Seq(
-  crossScalaVersions += "3.3.8",
+  crossScalaVersions += "3.3.9",
 )
 
 // Binary compatibility is checked against the named release - 3.0.0 for the modules that already
@@ -69,7 +69,7 @@ val noMimaSettings = Seq(
 
 // fory-json-scala is only published for Scala 2.13 and Scala 3
 val scala213AndScala3 = Seq(
-  crossScalaVersions := Seq("2.13.18", "3.3.8"),
+  crossScalaVersions := Seq("2.13.18", "3.3.9"),
 )
 
 val targetJava8 = Seq(
