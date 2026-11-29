@@ -16,6 +16,7 @@
 
 package com.github.pjfanning.pekkohttpcirce
 
+import org.apache.pekko.http.scaladsl.model.HttpCharsets
 import org.apache.pekko.http.scaladsl.unmarshalling.{ FromEntityUnmarshaller, Unmarshaller }
 import org.apache.pekko.util.ByteString
 import com.github.pjfanning.pekkohttpcircebase.{
@@ -74,9 +75,13 @@ trait BaseCirceSupport extends BaseSupport {
 
   override implicit final val safeJsonUnmarshaller
       : FromEntityUnmarshaller[Either[io.circe.ParsingFailure, Json]] =
-    Unmarshaller.stringUnmarshaller
+    Unmarshaller.byteStringUnmarshaller
       .forContentTypes(unmarshallerContentTypes: _*)
-      .map(parse)
+      .mapWithCharset { (data, charset) =>
+        // jawn parses UTF-8 bytes itself, other charsets have to go through a String
+        if (charset == HttpCharsets.`UTF-8`) jawn.parseByteBuffer(data.asByteBuffer)
+        else parse(data.decodeString(charset.nioCharset))
+      }
 
   override def byteStringJsonUnmarshaller: Unmarshaller[ByteString, Json] =
     Unmarshaller { ec => bs =>
