@@ -53,8 +53,10 @@ trait AvroSupport {
   private val defaultMediaTypes: Seq[MediaType.WithFixedCharset] = List(`application/json`)
   private val defaultContentTypes: Seq[ContentTypeRange]         =
     defaultMediaTypes.map(ContentTypeRange.apply)
-  private val byteArrayUnmarshaller: FromEntityUnmarshaller[Array[Byte]] =
-    Unmarshaller.byteArrayUnmarshaller.forContentTypes(unmarshallerContentTypes: _*)
+  // built on byteStringUnmarshaller because Unmarshaller.byteArrayUnmarshaller always copies the
+  // entity bytes into a new array, which the stream based decoder has no use for
+  private val byteStringUnmarshaller: FromEntityUnmarshaller[ByteString] =
+    Unmarshaller.byteStringUnmarshaller.forContentTypes(unmarshallerContentTypes: _*)
 
   private def sourceByteStringMarshaller(
       mediaType: MediaType.WithFixedCharset
@@ -119,9 +121,9 @@ trait AvroSupport {
     */
   implicit def unmarshaller[A: SchemaFor: Decoder]: FromEntityUnmarshaller[A] = {
     val schema = AvroSchema[A]
-    byteArrayUnmarshaller.map { bytes =>
-      if (bytes.isEmpty) throw Unmarshaller.NoContentException
-      val in = AvroInputStream.json[A].from(bytes).build(schema)
+    byteStringUnmarshaller.map { bs =>
+      if (bs.isEmpty) throw Unmarshaller.NoContentException
+      val in = AvroInputStream.json[A].from(bs.asInputStream).build(schema)
       try in.iterator.next()
       finally in.close()
     }
