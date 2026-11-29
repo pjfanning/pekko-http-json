@@ -23,6 +23,7 @@ import org.apache.pekko.http.scaladsl.model.ContentTypes.{ `application/json`, `
 import org.apache.pekko.http.scaladsl.unmarshalling.{ Unmarshal, Unmarshaller }
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller.UnsupportedContentTypeException
 import org.apache.pekko.stream.scaladsl.{ Sink, Source }
+import org.apache.pekko.util.ByteString
 import org.json4s.jackson.Serialization
 import org.json4s.{ DefaultFormats, jackson, native }
 import org.scalatest.BeforeAndAfterAll
@@ -47,6 +48,16 @@ final class Json4sSupportSpec extends AsyncWordSpec with Matchers with BeforeAnd
   private implicit val formats: DefaultFormats.type = DefaultFormats
 
   private val foo = Foo("bar")
+
+  // a ByteString made of several arrays, split inside multi-byte characters
+  private def fragment(bytes: ByteString): ByteString = {
+    val fragmented = bytes
+      .grouped(3)
+      .map(group => ByteString.fromArrayUnsafe(group.toArray))
+      .foldLeft(ByteString.empty)(_ ++ _)
+    fragmented.isCompact shouldBe false
+    fragmented
+  }
 
   "Json4sSupport" should {
     "enable marshalling and unmarshalling objects for `DefaultFormats` and `jackson.Serialization`" in {
@@ -79,6 +90,18 @@ final class Json4sSupportSpec extends AsyncWordSpec with Matchers with BeforeAnd
         .to[RequestEntity]
         .flatMap(Unmarshal(_).to[Foo])
         .map(_ shouldBe foo)
+    }
+
+    "unmarshal a fragmented ByteString with multi-byte characters using `jackson.Serialization`" in {
+      implicit val serialization: Serialization.type = jackson.Serialization
+      val foo                                        = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      Unmarshal(fragment(ByteString(serialization.write(foo)))).to[Foo].map(_ shouldBe foo)
+    }
+
+    "unmarshal a fragmented ByteString with multi-byte characters using `native.Serialization`" in {
+      implicit val serialization: native.Serialization.type = native.Serialization
+      val foo                                               = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      Unmarshal(fragment(ByteString(serialization.write(foo)))).to[Foo].map(_ shouldBe foo)
     }
 
     "provide proper error messages for requirement errors" in {
