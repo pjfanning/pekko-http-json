@@ -92,12 +92,15 @@ trait JsoniterScalaSupport {
       .via(support.framingRenderer)
 
   /**
-    * Parses without allocating a copy of the bytes: they are streamed through the reusable buffer
-    * of the jsoniter-scala reader, which avoids both `toArray` and the compaction that
-    * `asByteBuffer` does for a fragmented `ByteString`.
+    * Parses without allocating a copy of the bytes. A compact `ByteString` is parsed in place (its
+    * array is only read). Anything else, which is what entities read off the network normally are
+    * (a slice of a read buffer, or several of them), is streamed through the reusable buffer of the
+    * jsoniter-scala reader, which avoids both `toArray` and the compaction that `asByteBuffer`
+    * does.
     */
   private def read[A](bs: ByteString, config: ReaderConfig)(implicit codec: JsonValueCodec[A]): A =
-    readFromStream[A](bs.asInputStream, config)
+    if (bs.isCompact) readFromArray[A](bs.toArrayUnsafe(), config)
+    else readFromStream[A](bs.asInputStream, config)
 
   def unmarshallerContentTypes: Seq[ContentTypeRange] = defaultContentTypes
 

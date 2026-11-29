@@ -68,12 +68,14 @@ trait ErrorAccumulatingCirceSupport extends BaseCirceSupport with ErrorAccumulat
 trait BaseCirceSupport extends BaseSupport {
 
   /**
-    * Parses without allocating a copy of the bytes: they are streamed through the reusable buffer
-    * of the jsoniter-scala reader, which avoids the compaction that `asByteBuffer` does for a
-    * fragmented `ByteString`.
+    * Parses without allocating a copy of the bytes. A compact `ByteString` is parsed in place (its
+    * array is only read). Anything else, which is what entities read off the network normally are
+    * (a slice of a read buffer, or several of them), is streamed through the reusable buffer of the
+    * jsoniter-scala reader, which avoids the compaction that `asByteBuffer` does.
     */
   private def readJson(bs: ByteString): Json =
-    readFromStream[Json](bs.asInputStream)
+    if (bs.isCompact) readFromArray[Json](bs.toArrayUnsafe())
+    else readFromStream[Json](bs.asInputStream)
 
   override implicit final val jsonUnmarshaller: FromEntityUnmarshaller[Json] =
     Unmarshaller.byteStringUnmarshaller
