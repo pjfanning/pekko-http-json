@@ -84,8 +84,10 @@ trait ForyJsonSupport {
 
   def mediaTypes: Seq[MediaType.WithFixedCharset] = defaultMediaTypes
 
-  private val byteArrayUnmarshaller: FromEntityUnmarshaller[Array[Byte]] =
-    Unmarshaller.byteArrayUnmarshaller.forContentTypes(unmarshallerContentTypes: _*)
+  // built on byteStringUnmarshaller because Unmarshaller.byteArrayUnmarshaller always copies the
+  // entity bytes into a new array
+  private val byteStringUnmarshaller: FromEntityUnmarshaller[ByteString] =
+    Unmarshaller.byteStringUnmarshaller.forContentTypes(unmarshallerContentTypes: _*)
 
   private def sourceByteStringMarshaller(
       mediaType: MediaType.WithFixedCharset
@@ -129,9 +131,11 @@ trait ForyJsonSupport {
       typeRef: TypeRef[A],
       foryJson: ForyJson = defaultForyJson
   ): FromEntityUnmarshaller[A] =
-    byteArrayUnmarshaller.map { bytes =>
-      if (bytes.length == 0) throw Unmarshaller.NoContentException
-      foryJson.fromJson(bytes, typeRef)
+    byteStringUnmarshaller.map { bs =>
+      if (bs.isEmpty) throw Unmarshaller.NoContentException
+      // toArrayUnsafe skips the copy for a compact ByteString (the array is only read); entities
+      // read off the network are rarely compact and are still copied, as before
+      foryJson.fromJson(bs.toArrayUnsafe(), typeRef)
     }
 
   /**
