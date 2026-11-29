@@ -22,6 +22,7 @@ import org.apache.pekko.http.scaladsl.marshalling.{ Marshaller, Marshalling, ToE
 import org.apache.pekko.http.scaladsl.model.{
   ContentType,
   ContentTypeRange,
+  HttpCharsets,
   HttpEntity,
   MediaType,
   MessageEntity
@@ -100,7 +101,9 @@ trait ZioJsonSupport {
     Unmarshaller { ec => bs =>
       // `rt` is no longer used but is kept for source and binary compatibility
       Future {
-        jd.decodeJson(bs.utf8String) match {
+        // zio-json decodes UTF-8 bytes directly, so there is no need for an intermediate String.
+        // toArrayUnsafe does not copy when the ByteString is compact and the array is only read.
+        jd.decodeJson(bs.toArrayUnsafe()) match {
           case Right(a)  => a
           case Left(err) => throw new Exception(err)
         }
@@ -190,7 +193,11 @@ trait ZioJsonSupport {
     jsonSourceStringMarshaller.compose(jsonSource[A])
 
   implicit final def safeUnmarshaller[A: JsonDecoder]: FromEntityUnmarshaller[Either[String, A]] =
-    Unmarshaller.stringUnmarshaller
+    Unmarshaller.byteStringUnmarshaller
       .forContentTypes(unmarshallerContentTypes: _*)
-      .map(_.fromJson)
+      .mapWithCharset { (data, charset) =>
+        // zio-json decodes UTF-8 bytes directly, other charsets have to go through a String
+        if (charset == HttpCharsets.`UTF-8`) JsonDecoder[A].decodeJson(data.toArrayUnsafe())
+        else JsonDecoder[A].decodeJson(data.decodeString(charset.nioCharset))
+      }
 }
