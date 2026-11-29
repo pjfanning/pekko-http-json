@@ -33,7 +33,6 @@ inThisBuild(
     scalacOptions ++= Seq(
       "-unchecked",
       "-deprecation",
-      "-language:_",
       "-encoding",
       "UTF-8",
       "-Wunused:imports"
@@ -43,8 +42,12 @@ inThisBuild(
   )
 )
 
+// The published artifacts are built with the Scala 3 LTS release. CI also runs the tests with a
+// newer Scala 3 by overriding the version, e.g. `sbt -Dpekko.http.json.scala3.version=3.9.0 +test`
+val scala3Version = sys.props.getOrElse("pekko.http.json.scala3.version", "3.3.9")
+
 val withScala3 = Seq(
-  crossScalaVersions += "3.3.9",
+  crossScalaVersions += scala3Version,
 )
 
 // *****************************************************************************
@@ -288,5 +291,13 @@ lazy val commonSettings =
     ),
     scalacOptions ++= Seq(
       "-release:17"
-    )
+    ),
+    // set here rather than in ThisBuild so that it sees the Scala version of the cross build
+    scalacOptions += {
+      CrossVersion.partialVersion(scalaVersion.value) match {
+        // newer Scala 3 compilers reject the `_` wildcard
+        case Some((3, minor)) if minor >= 9 => "-language:implicitConversions"
+        case _                              => "-language:_"
+      }
+    }
   )
