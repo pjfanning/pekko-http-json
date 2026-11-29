@@ -66,12 +66,21 @@ trait ErrorAccumulatingCirceSupport extends BaseCirceSupport with ErrorAccumulat
   * Automatic to and from JSON marshalling/unmarshalling using an in-scope circe protocol.
   */
 trait BaseCirceSupport extends BaseSupport {
+
+  /**
+    * Parses without allocating a copy of the bytes: they are streamed through the reusable buffer
+    * of the jsoniter-scala reader, which avoids the compaction that `asByteBuffer` does for a
+    * fragmented `ByteString`.
+    */
+  private def readJson(bs: ByteString): Json =
+    readFromStream[Json](bs.asInputStream)
+
   override implicit final val jsonUnmarshaller: FromEntityUnmarshaller[Json] =
     Unmarshaller.byteStringUnmarshaller
       .forContentTypes(unmarshallerContentTypes: _*)
       .map {
         case ByteString.empty => throw Unmarshaller.NoContentException
-        case data             => readFromByteBuffer[Json](data.asByteBuffer)
+        case data             => readJson(data)
       }
 
   override implicit final val safeJsonUnmarshaller
@@ -88,7 +97,7 @@ trait BaseCirceSupport extends BaseSupport {
 
   override def byteStringJsonUnmarshaller: Unmarshaller[ByteString, Json] =
     Unmarshaller { ec => bs =>
-      Future(readFromByteBuffer[Json](bs.asByteBuffer))(ec)
+      Future(readJson(bs))(ec)
     }
 }
 

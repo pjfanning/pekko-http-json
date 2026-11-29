@@ -23,6 +23,7 @@ import org.apache.pekko.http.scaladsl.model.ContentTypes.{ `application/json`, `
 import org.apache.pekko.http.scaladsl.unmarshalling.{ Unmarshal, Unmarshaller }
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller.UnsupportedContentTypeException
 import org.apache.pekko.stream.scaladsl.{ Sink, Source }
+import org.apache.pekko.util.ByteString
 import com.sksamuel.avro4s.{ Decoder, Encoder, SchemaFor }
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
@@ -55,6 +56,22 @@ final class AvroSupportSpec extends AsyncWordSpec with Matchers with BeforeAndAf
         .to[RequestEntity]
         .flatMap(Unmarshal(_).to[Foo])
         .map(_ shouldBe foo)
+    }
+
+    "unmarshal entities whose bytes are not backed by exactly one array" in {
+      import AvroSupport._
+
+      val json       = ByteString("""{"bar":"bar"}""")
+      val (a, b)     = json.splitAt(5)
+      val fragmented = a ++ b
+      val sliced     = (ByteString("xx") ++ json ++ ByteString("yy")).compact.drop(2).dropRight(2)
+      for {
+        foo1 <- Unmarshal(HttpEntity(`application/json`, fragmented)).to[Foo]
+        foo2 <- Unmarshal(HttpEntity(`application/json`, sliced)).to[Foo]
+      } yield {
+        foo1 shouldBe Foo("bar")
+        foo2 shouldBe Foo("bar")
+      }
     }
 
     "enable streamed marshalling and unmarshalling for json arrays" in {
