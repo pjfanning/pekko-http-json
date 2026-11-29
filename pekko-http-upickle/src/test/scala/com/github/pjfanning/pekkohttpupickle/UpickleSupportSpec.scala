@@ -23,6 +23,7 @@ import org.apache.pekko.http.scaladsl.model._
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller.UnsupportedContentTypeException
 import org.apache.pekko.http.scaladsl.unmarshalling.{ Unmarshal, Unmarshaller }
 import org.apache.pekko.stream.scaladsl.{ Sink, Source }
+import org.apache.pekko.util.ByteString
 import org.scalatest.BeforeAndAfterAll
 
 import scala.concurrent.Await
@@ -48,6 +49,17 @@ final class UpickleSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
 
   private implicit val system: ActorSystem = ActorSystem()
 
+  // a ByteString made of several arrays, split inside multi-byte characters
+  private def fragment(bytes: ByteString): ByteString =
+    bytes
+      .grouped(3)
+      .map(group => ByteString.fromArrayUnsafe(group.toArray))
+      .foldLeft(ByteString.empty)(_ ++ _)
+
+  // a ByteString that is a slice of a larger array
+  private def slice(bytes: ByteString): ByteString =
+    (ByteString("xx") ++ bytes ++ ByteString("yy")).compact.drop(2).dropRight(2)
+
   "UpickleSupport" should {
     "enable marshalling and unmarshalling of case classes" in {
       val foo = Foo("bar")
@@ -65,6 +77,48 @@ final class UpickleSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
         .flatMap(entity => Unmarshal(entity).to[SourceOf[Foo]])
         .flatMap(_.runWith(Sink.seq))
         .map(_ shouldBe foos)
+    }
+
+    "unmarshal entities whose bytes are not backed by exactly one array" in {
+      val foo        = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val json       = ByteString(upickle.default.write(foo))
+      val fragmented = fragment(json)
+      val sliced     = slice(json)
+      fragmented.isCompact shouldBe false
+      sliced.isCompact shouldBe false
+      for {
+        foo1 <- Unmarshal(HttpEntity(`application/json`, fragmented)).to[Foo]
+        foo2 <- Unmarshal(HttpEntity(`application/json`, sliced)).to[Foo]
+      } yield {
+        foo1 shouldBe foo
+        foo2 shouldBe foo
+      }
+    }
+
+    "unmarshal ByteStrings that are not backed by exactly one array" in {
+      val foo  = Foo("bar-\u00e9\u4e2d\ud83d\ude00")
+      val json = ByteString(upickle.default.write(foo))
+      for {
+        foo1 <- Unmarshal(json).to[Foo]
+        foo2 <- Unmarshal(fragment(json)).to[Foo]
+        foo3 <- Unmarshal(slice(json)).to[Foo]
+      } yield {
+        foo1 shouldBe foo
+        foo2 shouldBe foo
+        foo3 shouldBe foo
+      }
+    }
+
+    "unmarshal entities with a charset other than UTF-8" in {
+      val utf16Json = MediaType.customWithFixedCharset("application", "json", HttpCharsets.`UTF-16`)
+      object Utf16Support extends UpickleSupport {
+        override def mediaTypes: Seq[MediaType.WithFixedCharset] = List(utf16Json)
+      }
+      val foo    = Foo("bar-\u00e9\u4e2d")
+      val entity = HttpEntity(utf16Json, ByteString(upickle.default.write(foo).getBytes("UTF-16")))
+      Unmarshal(entity)
+        .to[Foo](Utf16Support.unmarshaller[Foo], implicitly, implicitly)
+        .map(_ shouldBe foo)
     }
 
     "provide proper error messages for requirement errors" in {
