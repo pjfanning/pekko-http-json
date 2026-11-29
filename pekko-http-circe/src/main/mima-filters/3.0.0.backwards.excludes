@@ -69,3 +69,8 @@ ProblemFilters.exclude[InheritedNewAbstractMethodProblem]("com.github.pjfanning.
 ProblemFilters.exclude[InheritedNewAbstractMethodProblem]("com.github.pjfanning.pekkohttpcirce.FailFastUnmarshaller.com$github$pjfanning$pekkohttpcircebase$BaseSupport$_setter_$defaultMediaTypes_=")
 ProblemFilters.exclude[InheritedNewAbstractMethodProblem]("com.github.pjfanning.pekkohttpcirce.FailFastUnmarshaller.jsonSourceStringMarshaller")
 ProblemFilters.exclude[InheritedNewAbstractMethodProblem]("com.github.pjfanning.pekkohttpcirce.FailFastUnmarshaller.com$github$pjfanning$pekkohttpcircebase$BaseSupport$_setter_$jsonSourceStringMarshaller_=")
+# The two traits no longer have a body of their own (their members moved to pekko-http-circe-base,
+# see above), so Scala 2.12 no longer generates a trait initialiser for them. Reported since
+# sbt-mima-plugin 1.2.
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.github.pjfanning.pekkohttpcirce.ErrorAccumulatingUnmarshaller.$init$")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.github.pjfanning.pekkohttpcirce.FailFastUnmarshaller.$init$")
