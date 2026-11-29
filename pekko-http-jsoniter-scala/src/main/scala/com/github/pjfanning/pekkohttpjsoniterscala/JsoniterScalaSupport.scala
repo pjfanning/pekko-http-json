@@ -60,7 +60,9 @@ trait JsoniterScalaSupport {
     defaultMediaTypes.map(ContentTypeRange.apply)
   // built on byteStringUnmarshaller because Unmarshaller.byteArrayUnmarshaller always copies the
   // entity bytes into a new array
-  private val byteStringUnmarshaller: FromEntityUnmarshaller[ByteString] =
+  // a def rather than a val: a new private val in a trait adds abstract accessors that classes
+  // compiled against an earlier 3.x release would not implement
+  private def byteStringUnmarshaller: FromEntityUnmarshaller[ByteString] =
     Unmarshaller.byteStringUnmarshaller.forContentTypes(unmarshallerContentTypes: _*)
 
   private def sourceByteStringMarshaller(

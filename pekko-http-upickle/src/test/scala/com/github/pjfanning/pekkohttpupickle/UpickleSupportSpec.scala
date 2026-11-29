@@ -112,7 +112,8 @@ final class UpickleSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
     "unmarshal entities with a charset other than UTF-8" in {
       val utf16Json = MediaType.customWithFixedCharset("application", "json", HttpCharsets.`UTF-16`)
       object Utf16Support extends UpickleSupport {
-        override def mediaTypes: Seq[MediaType.WithFixedCharset] = List(utf16Json)
+        override def mediaTypes: scala.collection.immutable.Seq[MediaType.WithFixedCharset] =
+          List(utf16Json)
       }
       val foo    = Foo("bar-\u00e9\u4e2d")
       val entity = HttpEntity(utf16Json, ByteString(upickle.default.write(foo).getBytes("UTF-16")))

@@ -32,9 +32,8 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 
-import scala.concurrent.Await
+import scala.concurrent.{ Await, Future, Promise }
 import scala.concurrent.duration.DurationInt
-import scala.jdk.FutureConverters._
 
 object JacksonSupportSpec {
 
@@ -48,6 +47,16 @@ final class JacksonSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
   import JacksonSupportSpec._
 
   private implicit val system: ActorSystem = ActorSystem()
+
+  // scala.jdk.FutureConverters is not available for Scala 2.12
+  private def toScala[A](stage: java.util.concurrent.CompletionStage[A]): Future[A] = {
+    val promise = Promise[A]()
+    stage.whenComplete { (value: A, error: Throwable) =>
+      if (error == null) promise.success(value) else promise.failure(error)
+      ()
+    }
+    promise.future
+  }
 
   private def toJsonBytes(foo: Foo): ByteString =
     ByteString.fromArrayUnsafe(defaultObjectMapper.writeValueAsBytes(foo))
@@ -108,7 +117,8 @@ final class JacksonSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
     "unmarshal entities with a charset other than UTF-8" in {
       val utf16Json = MediaType.customWithFixedCharset("application", "json", HttpCharsets.`UTF-16`)
       object Utf16Support extends JacksonSupport {
-        override def mediaTypes: Seq[MediaType.WithFixedCharset] = List(utf16Json)
+        override def mediaTypes: scala.collection.immutable.Seq[MediaType.WithFixedCharset] =
+          List(utf16Json)
       }
       val foo    = Foo("bar-\u00e9\u4e2d")
       val json   = defaultObjectMapper.writeValueAsString(foo)
@@ -123,15 +133,23 @@ final class JacksonSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
       val unmarshaller = Jackson.unmarshaller(defaultObjectMapper, classOf[Foo])
       val ec           = system.dispatcher
       for {
-        foo1 <- unmarshaller
-          .unmarshal(HttpEntity(`application/json`, toJsonBytes(foo)), ec, system)
-          .asScala
-        foo2 <- unmarshaller
-          .unmarshal(HttpEntity(`application/json`, fragment(toJsonBytes(foo))), ec, system)
-          .asScala
-        foo3 <- unmarshaller
-          .unmarshal(HttpEntity(`application/json`, slice(toJsonBytes(foo))), ec, system)
-          .asScala
+        foo1 <- toScala(
+          unmarshaller.unmarshal(HttpEntity(`application/json`, toJsonBytes(foo)), ec, system)
+        )
+        foo2 <- toScala(
+          unmarshaller.unmarshal(
+            HttpEntity(`application/json`, fragment(toJsonBytes(foo))),
+            ec,
+            system
+          )
+        )
+        foo3 <- toScala(
+          unmarshaller.unmarshal(
+            HttpEntity(`application/json`, slice(toJsonBytes(foo))),
+            ec,
+            system
+          )
+        )
       } yield {
         foo1 shouldBe foo
         foo2 shouldBe foo
@@ -144,9 +162,9 @@ final class JacksonSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
       val unmarshaller = Jackson.byteStringUnmarshaller(defaultObjectMapper, classOf[Foo])
       val ec           = system.dispatcher
       for {
-        foo1 <- unmarshaller.unmarshal(toJsonBytes(foo), ec, system).asScala
-        foo2 <- unmarshaller.unmarshal(fragment(toJsonBytes(foo)), ec, system).asScala
-        foo3 <- unmarshaller.unmarshal(slice(toJsonBytes(foo)), ec, system).asScala
+        foo1 <- toScala(unmarshaller.unmarshal(toJsonBytes(foo), ec, system))
+        foo2 <- toScala(unmarshaller.unmarshal(fragment(toJsonBytes(foo)), ec, system))
+        foo3 <- toScala(unmarshaller.unmarshal(slice(toJsonBytes(foo)), ec, system))
       } yield {
         foo1 shouldBe foo
         foo2 shouldBe foo
@@ -156,10 +174,9 @@ final class JacksonSupportSpec extends AsyncWordSpec with Matchers with BeforeAn
 
     "fail with JacksonUnmarshallingException for invalid json with the Java API" in {
       val unmarshaller = Jackson.byteStringUnmarshaller(defaultObjectMapper, classOf[Foo])
-      unmarshaller
-        .unmarshal(fragment(ByteString("""{"bar":"bar" """)), system.dispatcher, system)
-        .asScala
-        .failed
+      toScala(
+        unmarshaller.unmarshal(fragment(ByteString("""{"bar":"bar" """)), system.dispatcher, system)
+      ).failed
         .map(_ shouldBe a[Jackson.JacksonUnmarshallingException])
     }
 

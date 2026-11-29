@@ -186,7 +186,8 @@ final class ZioJsonSupportSpec
     "honour a non UTF-8 charset with safeUnmarshaller" in {
       val utf16Json = MediaType.customWithFixedCharset("application", "json", HttpCharsets.`UTF-16`)
       object Utf16Support extends ZioJsonSupport {
-        override def mediaTypes: Seq[MediaType.WithFixedCharset] = List(utf16Json)
+        override def mediaTypes: scala.collection.immutable.Seq[MediaType.WithFixedCharset] =
+          List(utf16Json)
       }
       val foo    = Foo("bar-\u00e9\u4e2d")
       val entity = HttpEntity(utf16Json, ByteString(foo.toJson.getBytes("UTF-16")))
