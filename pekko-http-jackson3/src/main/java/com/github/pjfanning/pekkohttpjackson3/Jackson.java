@@ -24,6 +24,7 @@ import org.apache.pekko.util.ByteString;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectReader;
 
 public class Jackson {
 
@@ -43,13 +44,13 @@ public class Jackson {
 
     public static <T> Unmarshaller<HttpEntity, T> unmarshaller(
             ObjectMapper mapper, Class<T> expectedType) {
-        return Unmarshaller.forMediaType(MediaTypes.APPLICATION_JSON, Unmarshaller.entityToString())
+        return Unmarshaller.forMediaType(MediaTypes.APPLICATION_JSON, Unmarshaller.entityToByteString())
                 .thenApply(s -> fromJSON(mapper, s, expectedType));
     }
 
     public static <T> Unmarshaller<ByteString, T> byteStringUnmarshaller(
             ObjectMapper mapper, Class<T> expectedType) {
-        return Unmarshaller.sync(s -> fromJSON(mapper, s.utf8String(), expectedType));
+        return Unmarshaller.sync(s -> fromJSON(mapper, s, expectedType));
     }
 
     public static String toJSON(ObjectMapper mapper, Object object) {
@@ -60,9 +61,16 @@ public class Jackson {
         }
     }
 
-    private static <T> T fromJSON(ObjectMapper mapper, String json, Class<T> expectedType) {
+    // Jackson parses the UTF-8 bytes itself, so they are not decoded into a String first
+    private static <T> T fromJSON(ObjectMapper mapper, ByteString json, Class<T> expectedType) {
         try {
-            return mapper.readerFor(expectedType).readValue(json);
+            ObjectReader reader = mapper.readerFor(expectedType);
+            if (json.isCompact()) {
+                // a compact ByteString is backed by exactly one whole array, which is only read
+                return reader.readValue(json.toArrayUnsafe());
+            } else {
+                return reader.readValue(json.asInputStream());
+            }
         } catch (JacksonException e) {
             throw new JacksonUnmarshallingException(expectedType, e);
         }

@@ -36,6 +36,7 @@ import org.json4s.{ Formats, MappingException, ReaderInput, Serialization }
 
 import java.io.InputStreamReader
 import java.lang.reflect.InvocationTargetException
+import java.nio.charset.StandardCharsets
 import scala.concurrent.{ ExecutionContext, Future }
 import scala.util.control.NonFatal
 
@@ -165,7 +166,13 @@ trait Json4sSupport {
       formats: Formats
   ): Unmarshaller[ByteString, A] = {
     val result: Unmarshaller[ByteString, A] =
-      Unmarshaller(ec => bs => Future(s.read(bs.utf8String))(ec))
+      // reading from the bytes avoids materialising the whole ByteString as a String
+      Unmarshaller(ec =>
+        bs =>
+          Future(
+            s.read(ReaderInput(new InputStreamReader(bs.asInputStream, StandardCharsets.UTF_8)))
+          )(ec)
+      )
 
     result.recover(throwCause)
   }
