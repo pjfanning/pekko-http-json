@@ -19,7 +19,7 @@ object Library {
     val upickle       = "4.4.3"
     // zio-json 1.1 needs Scala 3.9 so the default stays on 1.0 while Scala 3.3 is supported.
     // CI overrides this to test zio-json 1.1 together with Scala 3.9.
-    val zioJson = sys.props.getOrElse("pekko.http.json.zio-json.version", "1.0.0")
+    val zioJson = sys.props.getOrElse("pekko.http.json.zio-json.version", "1.1.3")
   }
   // format: off
   val pekkoHttp            = "org.apache.pekko"                      %% "pekko-http"            % Version.pekkoHttp
