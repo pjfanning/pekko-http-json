@@ -12,7 +12,7 @@ object Library {
     val jackson2      = "2.23.0"
     val jackson3      = "3.3.0"
     val json4s        = "4.1.1"
-    val jsoniterScala = "2.44.0"
+    val jsoniterScala = "2.45.0"
     val ninny         = "0.9.4"
     val play          = "3.0.6"
     val scalaTest     = "3.2.20"
