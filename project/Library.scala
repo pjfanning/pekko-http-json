@@ -3,7 +3,7 @@ import sbt.*
 
 object Library {
   object Version {
-    val pekko         = "2.0.0"
+    val pekko         = "2.1.0"
     val pekkoHttp     = "2.0.1"
     val argonaut      = "6.3.14"
     val avro4s        = "4.1.2"
